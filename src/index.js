@@ -156,7 +156,36 @@ const SEC = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'same-orig
 const txScript = env => `<script>window.TX={wild:${JSON.stringify(wildOf(env))},needPw:${!!env.CREATE_PASSWORD}};TX.app=n=>TX.wild?location.protocol+'//'+n+'.'+TX.wild+'/':'/~'+n+'/';TX.post=async(u,o={})=>{for(let i=0;i<3;i++){const h=new Headers(o.headers||{}),pw=localStorage.getItem('tx.cpw');if(pw)h.set('x-create-password',pw);const r=await fetch(u,{...o,headers:h});if(r.status!==401)return r;const p=prompt(pw?'パスワードが違います':'作成パスワード');if(!p)return r;localStorage.setItem('tx.cpw',p)}return fetch(u,o)};</script>`;
 const page = (file, env = {}) => { let f = UI[file]; if (!f) return new Response('Not found', { status: 404 }); if (file.endsWith('.html')) f = String(f).replace('<head>', '<head>' + txScript(env)); return new Response(f, { headers: { 'content-type': mime(file), 'cache-control': 'no-cache', ...SEC } }); };
 const wildOf = env => String(env.WILDCARD_DOMAIN || '').trim().toLowerCase().replace(/^\*\./, '').replace(/^\.+|\/+$/g, '');
-function pwOk(req, env) { const want = env.CREATE_PASSWORD; if (!want) return true; const got = req.headers.get('x-create-password') || ''; if (got.length !== want.length) return false; let x = 0; for (let i = 0; i < want.length; i++) x |= got.charCodeAt(i) ^ want.charCodeAt(i); return x === 0; }
+function pwOk(req, env) { return gateOk(req, env.CREATE_PASSWORD); }
+
+// ---- password gate (CREATE_PASSWORD) ----
+function sha256hex(s) {
+  const K = [], H = [], isP = n => { for (let f = 2; f * f <= n; f++) if (n % f === 0) return false; return true; };
+  for (let n = 2, i = 0; i < 64; n++) if (isP(n)) { if (i < 8) H[i] = (Math.pow(n, 1 / 2) * 2 ** 32) | 0; K[i++] = (Math.pow(n, 1 / 3) * 2 ** 32) | 0; }
+  const b = new TextEncoder().encode(s), l = b.length, w = new Uint8Array(((l + 9 + 63) >> 6) << 6); w.set(b); w[l] = 0x80;
+  const dv = new DataView(w.buffer); dv.setUint32(w.length - 4, l * 8); dv.setUint32(w.length - 8, Math.floor(l / 2 ** 29));
+  const r = (x, n) => (x >>> n) | (x << (32 - n)), W = new Array(64);
+  for (let o = 0; o < w.length; o += 64) {
+    for (let t = 0; t < 16; t++) W[t] = dv.getUint32(o + t * 4);
+    for (let t = 16; t < 64; t++) { const a = W[t - 15], c = W[t - 2]; W[t] = (W[t - 16] + (r(a, 7) ^ r(a, 18) ^ (a >>> 3)) + W[t - 7] + (r(c, 17) ^ r(c, 19) ^ (c >>> 10))) | 0; }
+    let [a, b2, c, d, e, f, g, h] = H;
+    for (let t = 0; t < 64; t++) { const t1 = (h + (r(e, 6) ^ r(e, 11) ^ r(e, 25)) + ((e & f) ^ (~e & g)) + K[t] + W[t]) | 0, t2 = ((r(a, 2) ^ r(a, 13) ^ r(a, 22)) + ((a & b2) ^ (a & c) ^ (b2 & c))) | 0; h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b2; b2 = a; a = (t1 + t2) | 0; }
+    H[0] = (H[0] + a) | 0; H[1] = (H[1] + b2) | 0; H[2] = (H[2] + c) | 0; H[3] = (H[3] + d) | 0; H[4] = (H[4] + e) | 0; H[5] = (H[5] + f) | 0; H[6] = (H[6] + g) | 0; H[7] = (H[7] + h) | 0;
+  }
+  return H.map(x => (x >>> 0).toString(16).padStart(8, '0')).join('');
+}
+const tsEq = (a, b) => { if (a.length !== b.length) return false; let x = 0; for (let i = 0; i < a.length; i++) x |= a.charCodeAt(i) ^ b.charCodeAt(i); return x === 0; };
+const pwToken = pw => sha256hex('txitch-gate:' + pw);
+const cookieOf = (req, k) => { const m = (req.headers.get('cookie') || '').match(new RegExp('(?:^|;\\s*)' + k + '=([^;]*)')); return m ? m[1] : ''; };
+function gateOk(req, pw) { if (!pw) return true; const h = req.headers.get('x-create-password'); if (h && tsEq(h, pw)) return true; return tsEq(cookieOf(req, 'tx_gate'), pwToken(pw)); }
+const LOCK_HTML = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>🔒</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f8f8f8;font:16px system-ui,sans-serif}form{display:flex;gap:8px}input{padding:10px 12px;border:1px solid #c3c3c3;border-radius:4px;font:inherit;width:200px}button{padding:10px 16px;border:0;border-radius:4px;background:#f0c;color:#fff;font:inherit;font-weight:700;cursor:pointer}.bad input{border-color:#e00}</style></head><body><form id="f"><input id="p" type="password" placeholder="パスワード" autofocus autocomplete="current-password"><button>→</button></form><script>f.onsubmit=async e=>{e.preventDefault();const r=await fetch('/api/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({password:p.value})});if(r.ok){localStorage.setItem('tx.cpw',p.value);location.reload()}else{f.className='bad';p.select()}}</script></body></html>`;
+function lockPage() { return new Response(LOCK_HTML, { status: 401, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer' } }); }
+async function loginRes(req, pw) {
+  let b = {}; try { b = await req.json(); } catch {}
+  if (!pw || typeof b.password !== 'string' || !tsEq(b.password, pw)) return new Response(JSON.stringify({ error: 'パスワードが違います' }), { status: 401, headers: { 'content-type': 'application/json' } });
+  return new Response('{"ok":true}', { headers: { 'content-type': 'application/json', 'set-cookie': `tx_gate=${pwToken(pw)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=31536000` } });
+}
+// ---- end gate ----
 
 export default {
   async fetch(req, env, ctx) {
@@ -172,6 +201,12 @@ export default {
         return await serveApp(B, cfg(env), req, u2, ip, ctx, true);
       }
       if (url.pathname === '/healthz') return new Response('ok');
+      if (env.CREATE_PASSWORD) {
+        if (url.pathname === '/api/login' && req.method === 'POST') return await loginRes(req, env.CREATE_PASSWORD);
+        const gated = url.pathname === '/' || url.pathname.startsWith('/dashboard') || url.pathname.startsWith('/edit/');
+        if (gated && !gateOk(req, env.CREATE_PASSWORD)) return lockPage();
+        if (url.pathname.startsWith('/api/') && !gateOk(req, env.CREATE_PASSWORD)) return err('パスワードが必要です', 401);
+      }
       if (url.pathname === '/') return page('index.html', env);
       if (url.pathname === '/new') return new Response(null, { status: 302, headers: { location: '/dashboard/new' } });
       if (url.pathname === '/dashboard' || url.pathname === '/dashboard/' || url.pathname === '/dashboard/new') return page('dash.html', env);
