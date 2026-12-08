@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+
+<title>Txitch</title>
+<link rel="icon" href="/favicon.svg?v=3" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/glitch.css?v=3">
+
+</head>
+<body>
+<div id="app"></div>
+<script>
+const $app = document.getElementById('app');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const keys = {
+  all() { try { return JSON.parse(localStorage.getItem('tx.keys')) || {}; } catch { return {}; } },
+  set(n, k) { const a = keys.all(); if (k) a[n] = k; else delete a[n]; localStorage.setItem('tx.keys', JSON.stringify(a)); },
+};
+async function api(p, { method = 'GET', body, key } = {}) {
+  const hd = {}; if (key) hd['x-key'] = key;
+  if (body !== undefined) { hd['content-type'] = 'application/json'; body = JSON.stringify(body); }
+  const r = await (method === 'POST' && (p === '/new' || p.endsWith('/remix')) ? TX.post : fetch)('/api' + p, { method, headers: hd, body });
+  const d = await r.json().catch(() => null);
+  if (!r.ok) throw new Error(d?.error || `エラー (${r.status})`);
+  return d;
+}
+function ago(ms) { const s = (Date.now() - ms) / 1000; if (s < 60) return 'たった今'; if (s < 3600) return Math.floor(s / 60) + '分前'; if (s < 86400) return Math.floor(s / 3600) + '時間前'; if (s < 2592000) return Math.floor(s / 86400) + '日前'; return new Date(ms).toLocaleDateString('ja-JP'); }
+function hue(s) { let x = 0; for (const c of s) x = (x * 31 + c.charCodeAt(0)) >>> 0; return x % 360; }
+const fav = d => `<span class="fav" style="background:linear-gradient(135deg,hsl(${hue(d)} 65% 55%),hsl(${(hue(d) + 40) % 360} 70% 45%))">${esc(d[0].toUpperCase())}</span>`;
+let toastT; function toast(m) { document.querySelector('.toast')?.remove(); const el = document.createElement('div'); el.className = 'toast'; el.textContent = m; document.body.append(el); clearTimeout(toastT); toastT = setTimeout(() => el.remove(), 3200); }
+const LOGO = `<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#f0c"/><path d="M6 16c4-6 11-7 16-2l4-3v10l-4-3c-5 5-12 4-16-2z" fill="#fff"/><circle cx="12" cy="15" r="1.6" fill="#f0c"/></svg>`;
+function shell(content, crumb = '') {
+  const here = location.pathname;
+  $app.innerHTML = `<header class="top"><div class="bar">
+    <a class="brand" href="/">${LOGO}<span>Txitch</span></a>
+    <nav class="nav"><a href="/dashboard" class="${here === '/dashboard/new' ? '' : 'on'}">ダッシュボード</a><a href="/dashboard/new" class="${here === '/dashboard/new' ? 'on' : ''}">新規プロジェクト</a><a href="/" class="hide-s">Txitchとは</a></nav>
+    <span class="sp"></span>
+    <button class="btn sm" id="keysBtn">🔑<span class="kt"> 編集キー</span></button>
+  </div></header><main id="main">${content}</main>`;
+  document.getElementById('keysBtn').onclick = keysDlg;
+}
+const COVERS = [['#6af0c1', '#2800ff'], ['#fff176', '#f0c'], ['#d7c8ff', '#2800ff'], ['#ffc3e9', '#222'], ['#9fd8ff', '#222'], ['#2800ff', '#6af0c1'], ['#f0c', '#fff176']];
+const card = (p, mine) => { const [bg, fg] = COVERS[hue(p.name) % COVERS.length]; return `<div class="card proj">
+  <a class="cover" href="${TX.app(p.name)}" target="_blank" rel="noopener" style="background:${bg};color:${fg};text-decoration:none">${esc(p.name)}</a>
+  <div class="bd">
+  <div class="t">${fav(p.name)}<div style="min-width:0"><div class="trunc">${esc(p.name)}</div><div class="mute trunc" style="font-size:13px;font-weight:400">${esc(p.desc || (p.remixOf ? p.remixOf + ' のリミックス' : ''))}</div></div></div>
+  <div class="meta"><span>${ago(p.updated)}に更新</span>${p.template ? `<span class="pill">${esc(p.template)}</span>` : ''}</div>
+  <div class="acts">
+    <a class="btn sm ${mine ? 'pri' : ''}" href="/edit/${esc(p.name)}">${mine ? 'コードを編集' : 'コードを見る'}</a>
+    <a class="btn sm" href="${TX.app(p.name)}" target="_blank" rel="noopener">表示 ↗</a>
+    ${mine ? '' : `<button class="btn sm" data-remix="${esc(p.name)}">リミックス</button>`}
+  </div></div></div>`; };
+
+async function remix(name) {
+  try { const d = await api(`/p/${name}/remix`, { method: 'POST' }); keys.set(d.name, d.key); location.href = '/edit/' + d.name; }
+  catch (e) { toast(e.message); }
+}
+document.addEventListener('click', e => { const b = e.target.closest('[data-remix]'); if (b) remix(b.dataset.remix); });
+
+async function viewHome() {
+  const mine = Object.keys(keys.all());
+  shell(`<div class="hero"><div><h1>あなたのプロジェクト</h1></div></div>
+  <div id="mine"><div class="grid">${'<div class="card pad"><div class="skel"></div></div>'.repeat(Math.min(3, mine.length || 1))}</div></div>
+  <div class="sec-h"><h2>🐟 みんなの新着</h2></div><div id="recent"><div class="skel"></div></div>`);
+  const [ps, recent] = await Promise.all([mine.length ? api('/projects?names=' + mine.join(',')).catch(() => []) : [], api('/recent').catch(() => [])]);
+  const alive = new Set(ps.map(p => p.name)); mine.filter(n => !alive.has(n)).forEach(n => keys.set(n, null));
+  ps.sort((a, b) => b.updated - a.updated);
+  document.getElementById('mine').innerHTML = ps.length ? `<div class="grid">${ps.map(p => card(p, true)).join('')}</div>`
+    : `<div class="card empty"><h2>まだありません</h2><a class="btn pri" href="/dashboard/new">新規プロジェクト</a></div>`;
+  const others = recent.filter(p => !alive.has(p.name));
+  document.getElementById('recent').innerHTML = others.length ? `<div class="grid">${others.map(p => card(p, false)).join('')}</div>` : '';
+}
+
+async function viewNew() {
+  shell(`<div class="head"><h1>新規プロジェクト</h1></div>
+  <div class="card pad" style="max-width:720px">
+    <div class="field"><label>テンプレート</label><div class="grid" id="tpls" style="grid-template-columns:repeat(auto-fill,minmax(200px,1fr))"><div class="skel"></div></div></div>
+    <div class="field"><label for="nm">名前</label><div class="ig"><span class="suf" style="border-left:1px solid var(--line2);border-right:0;border-radius:6px 0 0 6px">/~</span><input class="input mono" id="nm" placeholder="ランダム" autocomplete="off" autocapitalize="off" spellcheck="false" style="border-radius:0 6px 6px 0"></div></div>
+    <div class="row"><button class="btn pri" id="go">作成</button><a class="btn" href="/dashboard">キャンセル</a></div>
+  </div>`, '<b>新規</b>');
+  let sel = 'hello';
+  const t = await api('/templates');
+  const box = document.getElementById('tpls');
+  const draw = () => box.innerHTML = t.map(x => `<button class="card tpl ${x.id === sel ? 'on' : ''}" data-id="${x.id}"><b>${esc(x.label)}</b><span class="files">${x.files.map(esc).join(' · ')}</span></button>`).join('');
+  draw(); box.onclick = e => { const b = e.target.closest('.tpl'); if (b) { sel = b.dataset.id; draw(); } };
+  document.getElementById('go').onclick = async e => {
+    e.target.disabled = true; e.target.innerHTML = '<span class="spin"></span> 作成中';
+    try { const d = await api('/new', { method: 'POST', body: { template: sel, name: document.getElementById('nm').value.trim() || undefined } }); keys.set(d.name, d.key); location.href = '/edit/' + d.name; }
+    catch (er) { toast(er.message); e.target.disabled = false; e.target.textContent = '作成'; }
+  };
+}
+
+function keysDlg() {
+  const d = document.createElement('dialog');
+  const all = keys.all();
+  d.innerHTML = `<div class="body"><h2>編集キー</h2>
+    <textarea class="input mono" id="kt" style="height:120px;padding:10px;font-size:12px">${esc(JSON.stringify(all))}</textarea>
+    <div class="row" style="margin-top:12px"><button class="btn pri" id="ki">読み込む</button><button class="btn" id="kc">コピー</button><span class="sp"></span><button class="btn" id="kx">閉じる</button></div></div>`;
+  document.body.append(d); d.showModal();
+  d.querySelector('#kx').onclick = () => d.remove();
+  d.querySelector('#kc').onclick = () => { navigator.clipboard.writeText(d.querySelector('#kt').value); toast('コピーしました'); };
+  d.querySelector('#ki').onclick = () => { try { const o = JSON.parse(d.querySelector('#kt').value); for (const [n, k] of Object.entries(o)) if (/^[a-z0-9-]+$/.test(n) && typeof k === 'string') keys.set(n, k); toast('読み込みました'); d.remove(); route(); } catch { toast('JSONが不正です'); } };
+}
+
+function route() { (location.pathname === '/dashboard/new' ? viewNew() : viewHome()).catch(e => shell(`<div class="card empty"><h2>読み込めませんでした</h2><p>${esc(e.message)}</p></div>`)); }
+route();
+</script>
+</body>
+</html>

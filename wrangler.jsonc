@@ -1,0 +1,11 @@
+{
+  "name": "txitch",
+  "main": "src/cf-entry.js",
+  "compatibility_date": "2025-09-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "durable_objects": { "bindings": [{ "name": "STORE", "class_name": "TxStore" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TxStore"] }],
+  "observability": { "enabled": true },
+  "vars": { "SANDBOX_MEMORY_MB": "32", "SANDBOX_OPS": "1000", "MAX_PROJECTS": "100" }
+}
