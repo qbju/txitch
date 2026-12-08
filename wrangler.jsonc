@@ -3,6 +3,7 @@
   "main": "src/cf-entry.js",
   "compatibility_date": "2025-09-01",
   "workers_dev": true,
+  "keep_vars": true,
   "preview_urls": false,
   "durable_objects": { "bindings": [{ "name": "STORE", "class_name": "TxStore" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TxStore"] }],
