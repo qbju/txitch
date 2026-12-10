@@ -1,0 +1,2 @@
+var variant={type:"sync",importFFI:()=>import("./ffi.mjs").then(mod=>mod.QuickJSFFI),importModuleLoader:()=>import("@jitl/quickjs-ng-wasmfile-release-sync/emscripten-module").then(mod=>mod.default)},index_default=variant;export{index_default as default};
+//# sourceMappingURL=index.mjs.map
